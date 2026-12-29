@@ -1,0 +1,31 @@
+name: Build FL Kits APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -o fl_kits.zip -d .
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: |
+          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak
+          flutter create . --platforms=android --org com.flkits.app --project-name fl_kits
+          cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fl-kits-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
