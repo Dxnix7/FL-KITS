@@ -35,7 +35,7 @@ jobs:
             cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml
           fi
 
-      - name: Habilitar R8/shrinkResources para reducir tamaño del APK
+      - name: Habilitar R8/shrinkResources y optimización de empaquetado
         run: |
           if [ -f android/app/build.gradle.kts ]; then
             python3 -c '
@@ -64,7 +64,7 @@ jobs:
       - name: Instalar dependencias
         run: flutter pub get
 
-      - name: Generar icono limpio de la app (solo emblema verde centrado, sin texto)
+      - name: Generar icono de la app completo (emblema y letras visibles)
         run: |
           python3 -m pip install --quiet --break-system-packages Pillow || python3 -m pip install --quiet Pillow
           python3 -c '
@@ -72,43 +72,43 @@ jobs:
           im = Image.open("assets/images/logo.jpg").convert("RGB")
           w, h = im.size
           px = im.load()
-          # Detectar exactamente el cuadro verde neón superior (ignora el texto inferior)
+          # Detectar el cuadro real que contiene emblema + letras (ignora bordes negros sobrantes)
           xs, ys = [], []
-          for y in range(int(h * 0.64)):
+          for y in range(h):
               for x in range(w):
                   r, g, b = px[x, y]
-                  if g > 170 and r > 110 and b < 80:
+                  if r > 35 or g > 35 or b > 35:
                       xs.append(x)
                       ys.append(y)
-          if not xs:
-              raise RuntimeError("No se encontró el emblema verde en logo.jpg")
-          min_x, max_x = min(xs), max(xs)
-          min_y, max_y = min(ys), max(ys)
-          emblem = im.crop((min_x, min_y, max_x + 1, max_y + 1))
-          ew, eh = emblem.size
+          if xs:
+              im = im.crop((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
+          cw, ch = im.size
           canvas_size = 1024
-          target_size = int(canvas_size * 0.68)
-          scale = min(target_size / ew, target_size / eh)
-          nw, nh = int(ew * scale), int(eh * scale)
-          emblem_resized = emblem.resize((nw, nh), Image.LANCZOS)
+          # Zona segura para iconos adaptativos de Android (evita cualquier recorte de texto)
+          safe_box = int(canvas_size * 0.62)
+          scale = min(safe_box / cw, safe_box / ch)
+          nw, nh = int(cw * scale), int(ch * scale)
+          resized = im.resize((nw, nh), Image.LANCZOS)
           canvas = Image.new("RGB", (canvas_size, canvas_size), (0, 0, 0))
-          canvas.paste(emblem_resized, ((canvas_size - nw) // 2, (canvas_size - nh) // 2))
+          canvas.paste(resized, ((canvas_size - nw) // 2, (canvas_size - nh) // 2))
           canvas.save("assets/images/app_icon.png")
-          print(f"Emblem cropped: {ew}x{eh} -> centered on {canvas_size}x{canvas_size} as {nw}x{nh}")
+          print(f"Full logo cropped: {cw}x{ch} -> centered on {canvas_size}x{canvas_size} as {nw}x{nh}")
           '
           dart run flutter_launcher_icons
 
-      - name: Compilar APK único compatible con 32 y 64 bits
+      - name: Compilar APK único optimizado (32 y 64 bits)
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
-            flutter build apk --release --target-platform android-arm,android-arm64 --tree-shake-icons \
+            flutter build apk --release --target-platform android-arm,android-arm64 \
+              --tree-shake-icons --obfuscate --split-debug-info=build/app/outputs/symbols \
               --dart-define=SUPABASE_URL="$SUPABASE_URL" \
               --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           else
-            flutter build apk --release --target-platform android-arm,android-arm64 --tree-shake-icons
+            flutter build apk --release --target-platform android-arm,android-arm64 \
+              --tree-shake-icons --obfuscate --split-debug-info=build/app/outputs/symbols
           fi
 
       - name: Mostrar tamaño del APK generado
