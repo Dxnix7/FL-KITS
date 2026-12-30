@@ -64,35 +64,42 @@ jobs:
       - name: Instalar dependencias
         run: flutter pub get
 
-      - name: Generar icono de la app completo (emblema y letras visibles)
+      - name: Generar icono de la app desde assets/images/logo.jpg
         run: |
           python3 -m pip install --quiet --break-system-packages Pillow || python3 -m pip install --quiet Pillow
           python3 -c '
           from PIL import Image
           im = Image.open("assets/images/logo.jpg").convert("RGB")
+          # Usar color real de fondo de la esquina para relleno sin bordes
+          bg = im.getpixel((10, 10))
+          hex_bg = "#{:02X}{:02X}{:02X}".format(*bg)
           w, h = im.size
           px = im.load()
-          # Detectar el cuadro real que contiene emblema + letras (ignora bordes negros sobrantes)
+          # Encontrar la silueta negra del emblema
           xs, ys = [], []
           for y in range(h):
               for x in range(w):
                   r, g, b = px[x, y]
-                  if r > 35 or g > 35 or b > 35:
+                  if r < 80 and g < 80 and b < 80:
                       xs.append(x)
                       ys.append(y)
-          if xs:
-              im = im.crop((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
-          cw, ch = im.size
+          emblem = im.crop((min(xs), min(ys), max(xs) + 1, max(ys) + 1)) if xs else im
+          ew, eh = emblem.size
           canvas_size = 1024
-          # Escala amplia para que emblema y texto se lean claramente dentro del icono adaptativo
-          safe_box = int(canvas_size * 0.78)
-          scale = min(safe_box / cw, safe_box / ch)
-          nw, nh = int(cw * scale), int(ch * scale)
-          resized = im.resize((nw, nh), Image.LANCZOS)
-          canvas = Image.new("RGB", (canvas_size, canvas_size), (0, 0, 0))
+          target_size = int(canvas_size * 0.56)
+          scale = min(target_size / ew, target_size / eh)
+          nw, nh = int(ew * scale), int(eh * scale)
+          resized = emblem.resize((nw, nh), Image.LANCZOS)
+          canvas = Image.new("RGB", (canvas_size, canvas_size), bg)
           canvas.paste(resized, ((canvas_size - nw) // 2, (canvas_size - nh) // 2))
           canvas.save("assets/images/app_icon.png")
-          print(f"Full logo cropped: {cw}x{ch} -> centered on {canvas_size}x{canvas_size} as {nw}x{nh}")
+          # Sincronizar el color de fondo adaptativo en pubspec.yaml
+          p = "pubspec.yaml"
+          s = open(p).read()
+          import re
+          s = re.sub(r"adaptive_icon_background:\s*\"#[0-9A-Fa-f]{6}\"", f"adaptive_icon_background: \"{hex_bg}\"", s)
+          open(p, "w").write(s)
+          print(f"New icon saved ({nw}x{nh} on {hex_bg})")
           '
           dart run flutter_launcher_icons
 
