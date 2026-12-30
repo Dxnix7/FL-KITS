@@ -66,13 +66,9 @@ jobs:
 
       - name: Generar icono de la app desde assets/images/logo.jpg
         run: |
+          python3 -m pip install --quiet --break-system-packages Pillow || python3 -m pip install --quiet Pillow
           python3 -c '
-          try:
-              from PIL import Image
-          except ImportError:
-              import subprocess, sys
-              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "Pillow"])
-              from PIL import Image
+          from PIL import Image
           im = Image.open("assets/images/logo.jpg").convert("RGBA")
           w, h = im.size
           side = int(min(w, h) * 0.62)
