@@ -84,8 +84,8 @@ jobs:
               im = im.crop((min(xs), min(ys), max(xs) + 1, max(ys) + 1))
           cw, ch = im.size
           canvas_size = 1024
-          # Zona segura para iconos adaptativos de Android (evita cualquier recorte de texto)
-          safe_box = int(canvas_size * 0.62)
+          # Escala amplia para que emblema y texto se lean claramente dentro del icono adaptativo
+          safe_box = int(canvas_size * 0.78)
           scale = min(safe_box / cw, safe_box / ch)
           nw, nh = int(cw * scale), int(ch * scale)
           resized = im.resize((nw, nh), Image.LANCZOS)
