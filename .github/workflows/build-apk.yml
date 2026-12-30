@@ -11,24 +11,97 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          unzip -o fl_kits.zip -d .
-          sed -i 's/intl: \^0.19.0/intl: ^0.20.3/' pubspec.yaml
-          sed -i "s/supabase_flutter.dart';/supabase_flutter.dart' hide SortOrder;/" lib/repositories/content_repository.dart
-      - uses: actions/setup-java@v4
+
+      - name: Extraer proyecto
+        run: unzip -o fl_kits.zip -d .
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: subosito/flutter-action@v2
+
+      - name: Configurar Flutter
+        uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: |
-          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak
-          flutter create . --platforms=android --org com.flkits.app --project-name fl_kits
-          cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml
-      - run: flutter pub get
-      - run: flutter build apk --debug
-      - uses: actions/upload-artifact@v4
+          cache: true
+
+      - name: Generar estructura Android (conservando AndroidManifest.xml)
+        run: |
+          if [ ! -f android/build.gradle ] && [ ! -f android/build.gradle.kts ]; then
+            cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml.bak
+            flutter create . --platforms=android --org com.flkits.app --project-name fl_kits
+            cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml
+          fi
+
+      - name: Habilitar R8/shrinkResources para reducir tamaño del APK
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            python3 -c '
+          p = "android/app/build.gradle.kts"
+          s = open(p).read()
+          if "isMinifyEnabled" not in s:
+              target = "signingConfig = signingConfigs.getByName(\"debug\")"
+              rep = target + "\n            isMinifyEnabled = true\n            isShrinkResources = true"
+              if target in s:
+                  s = s.replace(target, rep, 1)
+                  open(p, "w").write(s)
+          '
+          elif [ -f android/app/build.gradle ]; then
+            python3 -c '
+          p = "android/app/build.gradle"
+          s = open(p).read()
+          if "minifyEnabled" not in s:
+              target = "signingConfig signingConfigs.debug"
+              rep = target + "\n            minifyEnabled true\n            shrinkResources true"
+              if target in s:
+                  s = s.replace(target, rep, 1)
+                  open(p, "w").write(s)
+          '
+          fi
+
+      - name: Instalar dependencias
+        run: flutter pub get
+
+      - name: Generar icono de la app desde assets/images/logo.jpg
+        run: |
+          python3 -c '
+          try:
+              from PIL import Image
+          except ImportError:
+              import subprocess, sys
+              subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "Pillow"])
+              from PIL import Image
+          im = Image.open("assets/images/logo.jpg").convert("RGBA")
+          w, h = im.size
+          side = int(min(w, h) * 0.62)
+          left = (w - side) // 2
+          top = int(h * 0.11)
+          crop = im.crop((left, top, left + side, top + side)).resize((512, 512), Image.LANCZOS)
+          crop.save("assets/images/app_icon.png")
+          '
+          dart run flutter_launcher_icons
+
+      - name: Compilar APKs release optimizados (split por ABI)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
+            flutter build apk --release --split-per-abi --tree-shake-icons \
+              --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+              --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+          else
+            flutter build apk --release --split-per-abi --tree-shake-icons
+          fi
+
+      - name: Mostrar tamaños de APK generados
+        run: ls -lh build/app/outputs/flutter-apk/*.apk
+
+      - name: Subir APKs descargables
+        uses: actions/upload-artifact@v4
         with:
-          name: fl-kits-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: fl-kits-release-apks
+          path: build/app/outputs/flutter-apk/app-*-release.apk
+          retention-days: 30
