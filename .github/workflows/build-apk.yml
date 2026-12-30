@@ -15,17 +15,17 @@ jobs:
       - name: Extraer proyecto
         run: unzip -o fl_kits.zip -d .
 
-      - name: Configurar Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
       - name: Configurar Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Generar estructura Android (conservando AndroidManifest.xml)
         run: |
@@ -64,40 +64,59 @@ jobs:
       - name: Instalar dependencias
         run: flutter pub get
 
-      - name: Generar icono de la app desde assets/images/logo.jpg
+      - name: Generar icono limpio de la app (solo emblema verde centrado, sin texto)
         run: |
           python3 -m pip install --quiet --break-system-packages Pillow || python3 -m pip install --quiet Pillow
           python3 -c '
           from PIL import Image
-          im = Image.open("assets/images/logo.jpg").convert("RGBA")
+          im = Image.open("assets/images/logo.jpg").convert("RGB")
           w, h = im.size
-          side = int(min(w, h) * 0.62)
-          left = (w - side) // 2
-          top = int(h * 0.11)
-          crop = im.crop((left, top, left + side, top + side)).resize((512, 512), Image.LANCZOS)
-          crop.save("assets/images/app_icon.png")
+          px = im.load()
+          # Detectar exactamente el cuadro verde neón superior (ignora el texto inferior)
+          xs, ys = [], []
+          for y in range(int(h * 0.64)):
+              for x in range(w):
+                  r, g, b = px[x, y]
+                  if g > 170 and r > 110 and b < 80:
+                      xs.append(x)
+                      ys.append(y)
+          if not xs:
+              raise RuntimeError("No se encontró el emblema verde en logo.jpg")
+          min_x, max_x = min(xs), max(xs)
+          min_y, max_y = min(ys), max(ys)
+          emblem = im.crop((min_x, min_y, max_x + 1, max_y + 1))
+          ew, eh = emblem.size
+          canvas_size = 1024
+          target_size = int(canvas_size * 0.68)
+          scale = min(target_size / ew, target_size / eh)
+          nw, nh = int(ew * scale), int(eh * scale)
+          emblem_resized = emblem.resize((nw, nh), Image.LANCZOS)
+          canvas = Image.new("RGB", (canvas_size, canvas_size), (0, 0, 0))
+          canvas.paste(emblem_resized, ((canvas_size - nw) // 2, (canvas_size - nh) // 2))
+          canvas.save("assets/images/app_icon.png")
+          print(f"Emblem cropped: {ew}x{eh} -> centered on {canvas_size}x{canvas_size} as {nw}x{nh}")
           '
           dart run flutter_launcher_icons
 
-      - name: Compilar APKs release optimizados (split por ABI)
+      - name: Compilar APK único compatible con 32 y 64 bits
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           if [ -n "$SUPABASE_URL" ] && [ -n "$SUPABASE_ANON_KEY" ]; then
-            flutter build apk --release --split-per-abi --tree-shake-icons \
+            flutter build apk --release --target-platform android-arm,android-arm64 --tree-shake-icons \
               --dart-define=SUPABASE_URL="$SUPABASE_URL" \
               --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
           else
-            flutter build apk --release --split-per-abi --tree-shake-icons
+            flutter build apk --release --target-platform android-arm,android-arm64 --tree-shake-icons
           fi
 
-      - name: Mostrar tamaños de APK generados
-        run: ls -lh build/app/outputs/flutter-apk/*.apk
+      - name: Mostrar tamaño del APK generado
+        run: ls -lh build/app/outputs/flutter-apk/app-release.apk
 
-      - name: Subir APKs descargables
+      - name: Subir APK descargable
         uses: actions/upload-artifact@v4
         with:
-          name: fl-kits-release-apks
-          path: build/app/outputs/flutter-apk/app-*-release.apk
+          name: fl-kits-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
