@@ -35,29 +35,76 @@ jobs:
             cp /tmp/AndroidManifest.xml.bak android/app/src/main/AndroidManifest.xml
           fi
 
-      - name: Habilitar R8/shrinkResources y optimización de empaquetado
+      - name: Configurar firma permanente de release (misma firma en cada versión)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+            echo "Keystore decoded and key.properties created."
+          fi
+
+      - name: Habilitar R8/shrinkResources y firma persistente
         run: |
           if [ -f android/app/build.gradle.kts ]; then
             python3 -c '
           p = "android/app/build.gradle.kts"
           s = open(p).read()
-          if "isMinifyEnabled" not in s:
-              target = "signingConfig = signingConfigs.getByName(\"debug\")"
-              rep = target + "\n            isMinifyEnabled = true\n            isShrinkResources = true"
-              if target in s:
-                  s = s.replace(target, rep, 1)
-                  open(p, "w").write(s)
+          if "key.properties" not in s:
+              header = """import java.util.Properties
+          import java.io.FileInputStream
+
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+          """
+              s = header + "\n" + s
+              signing_block = """
+              signingConfigs {
+                  create("release") {
+                      if (keystorePropertiesFile.exists()) {
+                          keyAlias = keystoreProperties.getProperty("keyAlias")
+                          keyPassword = keystoreProperties.getProperty("keyPassword")
+                          storeFile = file(keystoreProperties.getProperty("storeFile"))
+                          storePassword = keystoreProperties.getProperty("storePassword")
+                      }
+                  }
+              }
+          """
+              s = s.replace("    buildTypes {", signing_block + "\n    buildTypes {", 1)
+              old = "signingConfig = signingConfigs.getByName(\"debug\")"
+              new = """signingConfig = if (keystorePropertiesFile.exists()) {
+                          signingConfigs.getByName("release")
+                      } else {
+                          signingConfigs.getByName("debug")
+                      }
+                      isMinifyEnabled = true
+                      isShrinkResources = true"""
+              if old in s:
+                  s = s.replace(old, new, 1)
+              open(p, "w").write(s)
           '
           elif [ -f android/app/build.gradle ]; then
             python3 -c '
           p = "android/app/build.gradle"
           s = open(p).read()
-          if "minifyEnabled" not in s:
-              target = "signingConfig signingConfigs.debug"
-              rep = target + "\n            minifyEnabled true\n            shrinkResources true"
-              if target in s:
-                  s = s.replace(target, rep, 1)
-                  open(p, "w").write(s)
+          if "key.properties" not in s:
+              old = "signingConfig signingConfigs.debug"
+              new = "signingConfig signingConfigs.debug\n            minifyEnabled true\n            shrinkResources true"
+              if old in s:
+                  s = s.replace(old, new, 1)
+              open(p, "w").write(s)
           '
           fi
 
@@ -70,12 +117,10 @@ jobs:
           python3 -c '
           from PIL import Image
           im = Image.open("assets/images/logo.jpg").convert("RGB")
-          # Usar color real de fondo de la esquina para relleno sin bordes
           bg = im.getpixel((10, 10))
           hex_bg = "#{:02X}{:02X}{:02X}".format(*bg)
           w, h = im.size
           px = im.load()
-          # Encontrar la silueta negra del emblema
           xs, ys = [], []
           for y in range(h):
               for x in range(w):
@@ -93,7 +138,6 @@ jobs:
           canvas = Image.new("RGB", (canvas_size, canvas_size), bg)
           canvas.paste(resized, ((canvas_size - nw) // 2, (canvas_size - nh) // 2))
           canvas.save("assets/images/app_icon.png")
-          # Sincronizar el color de fondo adaptativo en pubspec.yaml
           p = "pubspec.yaml"
           s = open(p).read()
           import re
