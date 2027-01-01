@@ -206,7 +206,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
 
-      - name: Actualizar release en GitHub (si se indica release_tag)
+      - name: Actualizar o crear release en GitHub (si se indica release_tag)
         if: ${{ inputs.release_tag != '' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -214,4 +214,11 @@ jobs:
         run: |
           DEST="fl-kits-${RELEASE_TAG}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$DEST"
-          gh release upload "$RELEASE_TAG" "$DEST" --clobber
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$DEST" --clobber
+          else
+            gh release create "$RELEASE_TAG" "$DEST" \
+              --title "FL Kits ${RELEASE_TAG}" \
+              --prerelease \
+              --generate-notes
+          fi
