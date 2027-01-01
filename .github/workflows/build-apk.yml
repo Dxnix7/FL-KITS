@@ -2,9 +2,17 @@ name: Build FL Kits APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag de release existente a actualizar (p. ej. v1.0.0-beta.3)"
+        required: false
+        type: string
   push:
     branches:
       - main
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -197,3 +205,13 @@ jobs:
           name: fl-kits-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           retention-days: 30
+
+      - name: Actualizar release en GitHub (si se indica release_tag)
+        if: ${{ inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          DEST="fl-kits-${RELEASE_TAG}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$DEST"
+          gh release upload "$RELEASE_TAG" "$DEST" --clobber
